@@ -6,11 +6,25 @@ and request higher resolution just for the regions in view.
 
 ## Installation
 
-This package is in development. There is no tagged release yet.
-Use Swift tools 6.2 or later and target macOS 15.6 or later. Add this checkout
-as a local Swift package in Xcode and link the `MessEarthAssetKit` product
-to your target. The library uses Foundation and CryptoKit and has no external
-package dependencies.
+[Version 1.0.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.0.0)
+requires Swift tools 6.2 or later and macOS 15.6 or later. The library uses
+Foundation and CryptoKit and has no external package dependencies.
+
+In Xcode, add `https://github.com/jvcleave/MessEarthAssetKit.git` as a
+package dependency, select version `1.0.0` and link the `MessEarthAssetKit`
+product to your target.
+
+For SwiftPM, add the following entry to the package's `dependencies` array.
+
+```swift
+.package(url: "https://github.com/jvcleave/MessEarthAssetKit.git", exact: "1.0.0")
+```
+
+Add the product to the consuming target's `dependencies` array.
+
+```swift
+.product(name: "MessEarthAssetKit", package: "MessEarthAssetKit")
+```
 
 ## What a reader needs
 
