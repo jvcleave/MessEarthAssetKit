@@ -1,23 +1,23 @@
 # MessEarthAssetKit
 
-MessEarthAssetKit reads and writes versions 1, 2 and 3 of the `.messearth`
+MessEarthAssetKit reads and writes versions 1 through 4 of the `.messearth`
 format in Swift. For a large city, you can show a thumbnail, load the overview
 and request higher resolution just for the regions in view.
 
 ## Installation
 
-[Version 1.0.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.0.0)
+[Version 1.1.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.1.0)
 requires Swift tools 6.2 or later and macOS 15.6 or later. The library uses
 Foundation and CryptoKit and has no external package dependencies.
 
 In Xcode, add `https://github.com/jvcleave/MessEarthAssetKit.git` as a
-package dependency, select version `1.0.0` and link the `MessEarthAssetKit`
+package dependency, select version `1.1.0` and link the `MessEarthAssetKit`
 product to your target.
 
 For SwiftPM, add the following entry to the package's `dependencies` array.
 
 ```swift
-.package(url: "https://github.com/jvcleave/MessEarthAssetKit.git", exact: "1.0.0")
+.package(url: "https://github.com/jvcleave/MessEarthAssetKit.git", exact: "1.1.0")
 ```
 
 Add the product to the consuming target's `dependencies` array.
@@ -37,7 +37,7 @@ page is its geometry and appearance at one level of detail.
 | Inspect the asset | Manifest and, when available, `metadata.json` and `thumbnail.png` |
 | Show the overview | One overview page per region |
 | Refine one region in v1 or v2 | The region's detail file |
-| Refine one region in v3 | The corresponding byte range in a numbered pack |
+| Refine one region in v3 or v4 | The corresponding byte range in a numbered pack |
 
 The library works with bytes supplied by the caller. The host owns file access,
 scheduling, caching and rendering. A reader can validate an asset without a
@@ -68,7 +68,7 @@ func readOverview(
     read: (String, Int) throws -> Data,
     accept: (Int, EarthAssetPage) throws -> Void
 ) throws -> EarthAssetCatalog {
-    let manifest = try read(EarthAssetCatalog.manifestName, EarthAssetCatalog.maximumManifestBytes)
+    let manifest = try read(EarthAssetCatalog.manifestName, EarthAssetCatalog.maximumExpandedManifestBytes)
     let catalog = try EarthAssetCatalog(manifestData: manifest, expectedSHA256: expectedManifestSHA256)
     for region in catalog.manifest.regions {
         let file = region.overview
@@ -90,7 +90,7 @@ func readDetail(
 }
 ```
 
-For v3, distant, medium and native descriptor names are logical identifiers.
+For v3 and v4, distant, medium and native descriptor names are logical identifiers.
 Open the numbered pack selected by the catalog. Check its length against
 `pack.byteCount` and read only the indicated range. Here the callback takes
 the physical filename and the exact byte range.
@@ -128,6 +128,10 @@ intact. For city refinements use the detail header and set
 Build the region descriptors, then use [EarthAssetCatalog.encode](Sources/MessEarthAssetKit/EarthAssetCatalog.swift)
 to produce the manifest. The host writes the files in the
 [specified order](docs/FORMAT.md#city-packs) and publishes the completed package.
+
+Pass `expandedCity: true` to write a v4 city. Use `coversEntireSource: false`
+for an independent part of a larger capture. The default writer still
+emits v3 for a complete city. Readers from release 1.0.0 reject v4.
 
 ## Build and verify
 

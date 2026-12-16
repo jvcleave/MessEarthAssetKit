@@ -6,15 +6,15 @@ import Testing
 {
     // Only lengths affect packing. Stand-in hashes keep this index test small.
     let mib = 1024 * 1024
-    func catalog(mediumLength: Int) throws -> EarthAssetCatalog
+    func catalog(mediumLength: Int, version: Int = 3, ids: [Int] = [37, 10, 93], overview: Int = 1024) throws -> EarthAssetCatalog
     {
         var source = try ReferencePackage()
         var root = try #require(JSONSerialization.jsonObject(with: source.manifest()) as? [String: Any])
         let prototype = try #require((root["regions"] as? [[String: Any]])?.first)
-        root["version"] = 3
+        root["version"] = version
         root["profile"] = "opaque-unlit-city-rgba8"
         root["overviewTextureDimension"] = 64
-        root["regions"] = [37, 10, 93].map
+        root["regions"] = ids.map
         { id in
             func file(_ name: String, _ length: Int) -> [String: Any]
             {
@@ -23,7 +23,7 @@ import Testing
             }
             var region = prototype
             region["id"] = id
-            region["overview"] = file("overview", 1024)
+            region["overview"] = file("overview", overview)
             region["intermediate"] = [
                 "distant": file("distant", 8 * mib),
                 "medium": file("medium", id == 93 ? mediumLength : 8 * mib),
@@ -47,6 +47,20 @@ import Testing
         #expect(next.file.name == "detail-93.bin")
     }
     #expect(throws: EarthAssetError.capacityExceeded) { try catalog(mediumLength: 8 * mib + 4) }
+    let ids = Array(100 ... 359)
+    let expanded = try catalog(mediumLength: 8 * mib, version: 4, ids: ids, overview: 2 * mib)
+    #expect(expanded.overviewByteCount == 520 * mib)
+    #expect(expanded.packs.count == 98)
+    let last = try expanded.slice(359, level: .native)
+    #expect(last.range == (24 * mib) ..< (32 * mib))
+    #expect(throws: EarthAssetError.capacityExceeded) { try catalog(mediumLength: 8 * mib, ids: ids) }
+    #expect(throws: EarthAssetError.capacityExceeded) { try catalog(mediumLength: 64 * mib + 1, version: 4) }
+    let large = try catalog(mediumLength: 64 * mib, version: 4)
+    #expect(try large.slice(93, level: .medium).range == 0 ..< (64 * mib))
+    #expect(try large.slice(93, level: .native).pack == 2)
+    let many = try catalog(mediumLength: 1024, version: 4, ids: Array(1 ... 6000))
+    #expect(many.manifest.regions.count == 6000)
+    #expect(try many.slice(6000, level: .native).regionID == 6000)
 }
 
 @Test func neighborhoodUsesDistinctExtentsAndRejectsInvalidSpacing() throws

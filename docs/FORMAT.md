@@ -1,13 +1,14 @@
 # The .messearth file format
 
-This reference describes the existing v1, v2 and v3 delivery formats.
+This reference describes the v1 through v4 delivery formats.
 The [package overview](../README.md) describes the scope of the Swift library.
 
 ## Opening an asset
 
 Treat the selected package directory as the root. Accept regular files directly
 inside it, reject symbolic links and validate lengths before allocating buffers.
-Read at most 4 MiB of UTF-8 JSON from `manifest.json`. A package digest is the
+Read bounded UTF-8 JSON from `manifest.json`. Versions 1–3 allow 4 MiB.
+The v4 reader accepts up to 64 MiB. A package digest is the
 lowercase SHA-256 of the exact manifest bytes. Reformatting the JSON changes it.
 If a caller supplies a trusted digest, compare it before using the catalog.
 A matching hash establishes integrity only relative to that digest.
@@ -19,6 +20,7 @@ Read `version` and `profile` together. Reject unknown combinations.
 | 1 | `opaque-unlit-rgba8` | Individual overview and detail files |
 | 2 | `opaque-unlit-neighborhood-rgba8` | Two files per region, with one paired region from two captures |
 | 3 | `opaque-unlit-city-rgba8` | Individual overview files and three packed refinements per region |
+| 4 | `opaque-unlit-city-rgba8` | Expanded or partial city with the same four levels |
 
 The root carries `sourceSHA256`, `coversEntireSource`, `origin`, `attributions`,
 `overviewTriangleFraction`, `maximumErrorMeters`, `overviewTextureDimension`
@@ -30,7 +32,8 @@ height in meters. Positions use local meters with east along +X, up along +Y
 and north along −Z. Subtract the geographic origin before narrowing positions
 to Float32. Bounds contain `minimum` and `maximum` XYZ triples.
 
-A manifest has 1 to 4,096 regions. Each has a unique positive UInt32 `id`,
+A manifest has at least one region. Versions 1–3 allow up to 4,096.
+Each region has a unique positive UInt32 `id`,
 `parentID` zero, `bounds`, `sourceSHA256`, `overviewErrorMeters`, `overview`
 and `detail`. IDs may have gaps. Each page descriptor supplies a fixed `name`,
 positive `byteCount` and lowercase `sha256`. Verify both the length and digest
@@ -73,7 +76,11 @@ These settings describe acquisition resolution.
 
 ## City packs
 
-A v3 city covers one complete source. It has neither `neighborhood` nor
+A v3 city covers one complete source. A v4 city can cover the entire
+source or a spatial subset. A subset must set `coversEntireSource` to
+false. Keep the source digest, origin, region IDs and credits intact
+across parts. Load each part independently in the shared coordinate
+frame. Versions 3 and 4 have neither `neighborhood` nor
 `optimizedOverview`. All four levels for a region must have identical bounds
 and matching mesh IDs in draw order. Check that correspondence when pairing
 a refinement with its overview.
@@ -97,12 +104,16 @@ For example, with 60 MiB already allocated, a 4 MiB page ends exactly at the
 first pack's limit. The following page starts at byte zero of `levels-1.bin`.
 A reader can request that single range without loading either complete pack.
 
-| Limit | v1 and v2 | v3 |
-| --- | ---: | ---: |
-| Combined overview bytes | 64 MiB | 320 MiB |
-| Individual page | 128 MiB | 8 MiB |
-| Draws per page | 65,536 | 65,536 |
-| Number of packs | None | 96 |
+| Limit | v1 and v2 | v3 | v4 |
+| --- | ---: | ---: | ---: |
+| Combined overview bytes | 64 MiB | 320 MiB | No separate cap |
+| Individual page | 128 MiB | 8 MiB | 64 MiB |
+| Draws per page | 65,536 | 65,536 | 65,536 |
+| Number of packs | None | 96 | No separate cap |
+
+In v4 the manifest budget and UInt32 IDs bound the index. Prefer 8 MiB
+pages and allow a larger indivisible mesh up to a whole pack. A reader
+should budget memory and open files independently of package size.
 
 ## Packed page layout
 

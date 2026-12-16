@@ -32,6 +32,9 @@ public struct EarthAssetBounds: Codable, Sendable, Equatable
 public struct EarthAssetCatalog: Sendable
 {
     public static let maximumManifestBytes = 4 * 1024 * 1024
+    /// Default bounded read for hosts supporting expanded cities. Older
+    /// versions still enforce maximumManifestBytes after version dispatch.
+    public static let maximumExpandedManifestBytes = 64 * 1024 * 1024
     public static let maximumRegions = 4096
     public static let maximumOverviewBytes = 64 * 1024 * 1024
     public static let maximumPageBytes = 128 * 1024 * 1024
@@ -222,12 +225,14 @@ public struct EarthAssetCatalog: Sendable
         overviewTextureDimension: Int,
         regions: [Region],
         optimizedOverview: OptimizedOverview? = nil,
-        neighborhood: Neighborhood? = nil
+        neighborhood: Neighborhood? = nil,
+        expandedCity: Bool = false
     ) throws -> Data
     {
         let city = regions.first?.intermediate != nil
+        guard !expandedCity || city else { throw EarthAssetError.invalidIndex }
         let manifest = Manifest(
-            version: city ? 3 : (neighborhood == nil ? 1 : 2),
+            version: city ? (expandedCity ? 4 : 3) : (neighborhood == nil ? 1 : 2),
             profile: city ? "opaque-unlit-city-rgba8" : (neighborhood == nil ? "opaque-unlit-rgba8" : "opaque-unlit-neighborhood-rgba8"),
             sourceSHA256: sourceSHA256,
             coversEntireSource: coversEntireSource,
@@ -249,16 +254,23 @@ public struct EarthAssetCatalog: Sendable
 
     public init(manifestData: Data, expectedSHA256: String? = nil) throws
     {
-        guard manifestData.count <= Self.maximumManifestBytes else { throw EarthAssetError.capacityExceeded }
+        guard manifestData.count <= Self.maximumExpandedManifestBytes else { throw EarthAssetError.capacityExceeded }
+        if manifestData.count > Self.maximumManifestBytes
+        {
+            struct Header: Decodable { let version: Int }
+            guard let header = try? JSONDecoder().decode(Header.self, from: manifestData), header.version == 4
+            else { throw EarthAssetError.capacityExceeded }
+        }
         sha256 = Self.digest(manifestData)
         if let expectedSHA256, sha256 != expectedSHA256 { throw EarthAssetError.integrityMismatch }
         do { manifest = try JSONDecoder().decode(Manifest.self, from: manifestData) }
         catch { throw EarthAssetError.invalidIndex }
+        let expanded = manifest.version == 4
         switch (manifest.version, manifest.profile, manifest.neighborhood)
         {
             case (1, "opaque-unlit-rgba8", nil): break
-            case (3, "opaque-unlit-city-rgba8", nil):
-                guard manifest.coversEntireSource, manifest.optimizedOverview == nil,
+            case (3, "opaque-unlit-city-rgba8", nil), (4, "opaque-unlit-city-rgba8", nil):
+                guard expanded || manifest.coversEntireSource, manifest.optimizedOverview == nil,
                       manifest.overviewTextureDimension == 64 else { throw EarthAssetError.invalidIndex }
             case let (2, "opaque-unlit-neighborhood-rgba8", pair?):
                 guard manifest.optimizedOverview != nil, Self.isDigest(pair.detailSourceSHA256),
@@ -283,7 +295,7 @@ public struct EarthAssetCatalog: Sendable
               manifest.overviewTriangleFraction > 0, manifest.overviewTriangleFraction <= 1,
               manifest.maximumErrorMeters.isFinite, manifest.maximumErrorMeters >= 0,
               (1 ... 1024).contains(manifest.overviewTextureDimension),
-              (1 ... Self.maximumRegions).contains(manifest.regions.count),
+              expanded || manifest.regions.count <= Self.maximumRegions,
               let first = manifest.regions.first else { throw EarthAssetError.invalidIndex }
 
         if let optimized = manifest.optimizedOverview
@@ -296,12 +308,14 @@ public struct EarthAssetCatalog: Sendable
         var lookup: [Int: Int] = [:]
         var archives: [Pack] = []
         var slices: [Int: [Slice]] = [:]
-        let city = manifest.version == 3
+        let city = manifest.version == 3 || expanded
+        let pageLimit = expanded ? Self.maximumPackBytes : Self.maximumCityPageBytes
         var bytes = 0
         var minimum = first.bounds.minimum
         var maximum = first.bounds.maximum
         for (offset, region) in manifest.regions.enumerated()
         {
+            if offset.isMultiple(of: 1024) { try Task.checkCancellation() }
             guard region.id > 0, UInt32(exactly: region.id) != nil, region.parentID == 0,
                   lookup.updateValue(offset, forKey: region.id) == nil, region.bounds.isValid,
                   Self.isDigest(region.sourceSHA256), region.overviewErrorMeters.isFinite,
@@ -310,20 +324,20 @@ public struct EarthAssetCatalog: Sendable
             try region.overview.validate(name: "overview-\(region.id).bin")
             try region.detail.validate(name: "detail-\(region.id).bin")
             bytes += region.overview.byteCount
-            guard bytes <= (city ? Self.maximumCityBaseBytes : Self.maximumOverviewBytes)
+            guard expanded || bytes <= (city ? Self.maximumCityBaseBytes : Self.maximumOverviewBytes)
             else { throw EarthAssetError.capacityExceeded }
             guard (region.intermediate != nil) == city else { throw EarthAssetError.invalidIndex }
             if let middle = region.intermediate
             {
                 try middle.distant.validate(name: "distant-\(region.id).bin")
                 try middle.medium.validate(name: "medium-\(region.id).bin")
-                guard region.overview.byteCount <= Self.maximumCityPageBytes else { throw EarthAssetError.capacityExceeded }
+                guard region.overview.byteCount <= pageLimit else { throw EarthAssetError.capacityExceeded }
                 for (level, file) in zip(Refinement.allCases, [middle.distant, middle.medium, region.detail])
                 {
-                    guard file.byteCount <= Self.maximumCityPageBytes else { throw EarthAssetError.capacityExceeded }
+                    guard file.byteCount <= pageLimit else { throw EarthAssetError.capacityExceeded }
                     if archives.isEmpty || (archives.last?.byteCount ?? 0) + file.byteCount > Self.maximumPackBytes
                     {
-                        guard archives.count < 96 else { throw EarthAssetError.capacityExceeded }
+                        guard expanded || archives.count < 96 else { throw EarthAssetError.capacityExceeded }
                         archives.append(Pack(name: "levels-\(archives.count).bin"))
                     }
                     let index = archives.count - 1

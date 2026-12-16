@@ -200,21 +200,38 @@ struct ReferencePackage
         ))
         for _ in 0 ..< 3 { packed.append(detail) }
     }
-    func make(_ records: [EarthAssetCatalog.Region]) throws -> EarthAssetCatalog
+    func make(_ records: [EarthAssetCatalog.Region], expanded: Bool = false, complete: Bool = true) throws -> EarthAssetCatalog
     {
         let bytes = try EarthAssetCatalog.encode(
             sourceSHA256: original.manifest.sourceSHA256,
-            coversEntireSource: true,
+            coversEntireSource: complete,
             origin: original.manifest.origin,
             attributions: [],
             overviewTriangleFraction: 0.5,
             maximumErrorMeters: 1,
             overviewTextureDimension: 64,
-            regions: records
+            regions: records,
+            expandedCity: expanded
         )
         return try EarthAssetCatalog(manifestData: bytes)
     }
     let catalog = try make(regions)
+    #expect(throws: EarthAssetError.invalidIndex) { try make([regions[0]], complete: false) }
+    let part = try make([regions[0]], expanded: true, complete: false)
+    #expect(part.manifest.version == 4)
+    #expect(!part.manifest.coversEntireSource)
+    let native = try part.slice(1, level: .native)
+    let pageBytes = packed[native.range]
+    #expect(try part.decode(pageBytes, regionID: 1, refinement: .native).draws.count == 2)
+    var bad = Data(pageBytes)
+    bad[4] = 2
+    let mismatched = EarthAssetCatalog.Region(
+        id: 1, bounds: regions[0].bounds, sourceSHA256: regions[0].sourceSHA256,
+        overviewErrorMeters: 0, overview: try source.page(original, 1, .overview).bytes,
+        detail: bad, intermediate: regions[0].intermediate
+    )
+    let wrongID = try make([mismatched], expanded: true)
+    #expect(throws: EarthAssetError.invalidPage) { try wrongID.decode(bad, regionID: 1, refinement: .native) }
     #expect(catalog.manifest.version == 3)
     #expect(catalog.packs.count == 1)
     #expect(catalog.packs.first?.byteCount == packed.count)
