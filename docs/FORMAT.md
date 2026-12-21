@@ -163,3 +163,109 @@ requires only these two files and the manifest.
   preview files.
 - Limit the PNG to 1 MiB. Check both hashes and require a single 512 × 320
   image before decoding. No preview field selects a geometry file or pack.
+
+## MESS Earth Compact v1
+
+Compact is a separate directory format with the extension
+`.messearthcompact` and the eight-byte ASCII identifier `MESSCOMP`.
+Version 1.2.0 adds it as an experimental format. The Swift package release, Compact
+version and embedded city version are independent.
+
+The package contains `compact.bin`, one or more `compact-<n>.bin` packs
+and, if declared, `thumbnail.png`. Derive filenames exactly as specified.
+The directory and its files must not be symbolic links. Reject mismatches
+between the extension, identifier, version and any managed record. Never
+retry an invalid package as a different format. A managed record also
+pins the lowercase SHA-256 of the **entire** `compact.bin`, including its
+trailer. Without a trusted external digest, checks establish internal
+consistency only.
+
+### Compact manifest
+
+All integers in `compact.bin` are unsigned little-endian 32-bit words.
+Each digest outside JSON is 32 raw SHA-256 bytes. No alignment padding is
+present, including after JSON sections.
+
+| Offset | Content |
+| ---: | --- |
+| 0 | Eight bytes `MESSCOMP` |
+| 8 | Version 1 |
+| 12 | Region count R, from 1 through 65,536 |
+| 16 | City JSON byte count C, positive and at most 64 MiB |
+| 20 | Preview JSON byte count P, zero through 16 KiB |
+| 24 | C original bytes of a validated v3 or v4 manifest |
+| 24 + C | P original bytes of preview metadata |
+| 24 + C + P | R region records of 272 bytes each in city manifest order |
+| 24 + C + P + 272R | SHA-256 of every preceding byte, then end of file |
+
+The exact size is 56 + C + P + 272R bytes, at most 84,951,096 bytes.
+Check limits before multiplication or allocation. Use 64-bit arithmetic.
+The embedded region count must equal R. Apply the existing city's version,
+profile, [bounds, coordinate system and attribution](#opening-an-asset),
+[coverage and level limits](#city-packs) without modification. Its file
+descriptors supply the decoded lengths and digests. They are logical
+identifiers only. No original overview files or level packs are required.
+
+For P greater than zero, supply the exact thumbnail bytes (at most 1 MiB).
+Check the [preview](#optional-preview) against the embedded city manifest
+and decoded page counts. For P equal to zero the thumbnail must be absent.
+The thumbnail hash is bound by the embedded preview metadata.
+
+### Region and page records
+
+A region starts with the SHA-256 of the ordered mesh IDs in its Overview,
+each encoded as one little-endian UInt32 with no count or padding. All
+four levels must reproduce this digest. This permits a Native request to
+validate draw order before any Overview request. Four 60-byte records
+follow, in Overview, Distant, Medium, Native order.
+
+| Byte offset within page record | Content |
+| ---: | --- |
+| 0 | Region ID, equal to the containing city region ID |
+| 4 | Level 0, 1, 2 or 3 in the order above |
+| 8 | Zero-based pack number |
+| 12 | Byte offset into that pack |
+| 16 | Stored length in bytes |
+| 20 | Decoded length, equal to the embedded descriptor's byte count |
+| 24 | Codec 0 for verbatim or 1 for LZFSE |
+| 28 | SHA-256 of exactly the stored range |
+
+Each stored length is positive and at most 64 MiB. Decoded EAR1 lengths
+are multiples of four, at least 176 bytes and at most 8 MiB for v3 or
+64 MiB for v4. The maximum number of pages and packs is 262,144 each.
+Begin at offset zero of `compact-0.bin`. Append each whole stored page
+in record order. When the remaining space in the 64 MiB pack is smaller
+than the next stored length, start the next numbered pack at offset zero.
+Otherwise continue at the previous end. A pack ends with its last page.
+Recompute placements and compare with the index. Reject gaps, overlaps,
+unnecessary rollovers, out-of-order records and physical length differences.
+Only the selected pack needs to be opened for a single read.
+
+### Page validation
+
+1. Require the selected regular file's exact pack size, the exact range
+   length and its stored digest before allocating decoder output.
+2. Verbatim pages have equal stored and decoded lengths. An LZFSE page
+   must be strictly smaller than the decoded length and contain one
+   complete independent stream. Compact v1 accepts the
+   [LZFSE block types](https://github.com/lzfse/lzfse/blob/master/src/lzfse_internal.h)
+   `bvx-`, `bvxn` and `bvx2`. Require positive block output sizes summing
+   to the decoded length and one `bvx$` marker exactly at the end. Reject
+   other block types, incomplete blocks and trailing or concatenated data.
+3. Bound scratch to 64 KiB per decoder and 1 MiB per encoder. Reject a
+   larger platform scratch requirement. Decode into the declared length
+   plus one guard byte. Require the returned length to equal the declared
+   length. Keep stored bytes, output, scratch and decoded draw metadata
+   in the caller's working-set budget.
+4. Check the original descriptor SHA-256 and validate the reconstructed
+   [EAR1 page](#packed-page-layout) including region, level, geometry,
+   sampler, texture dimensions, exact bounds and mesh order. Distant,
+   Medium and Native all have EAR1 level 1. Reject failures without
+   substituting a different level or codec.
+
+The automatic writer attempts LZFSE within a buffer one byte smaller
+than the validated page. If no complete stream fits, it emits the original
+page with codec 0. A writer may explicitly choose verbatim storage.
+Compression output can differ between encoders. Decoded bytes must match
+exactly. There is no lossy conversion, cross-page dictionary or GPU format
+change.

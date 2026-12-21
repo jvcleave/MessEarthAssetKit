@@ -1,23 +1,25 @@
 # MessEarthAssetKit
 
 MessEarthAssetKit reads and writes versions 1 through 4 of the `.messearth`
-format in Swift. For a large city, you can show a thumbnail, load the overview
+format in Swift. Version 1.2.0 adds lossless
+[Compact v1 packages](#experimental-compact-packages) for v3 and v4 cities.
+For a large city, you can show a thumbnail, load the overview
 and request higher resolution just for the regions in view.
 
 ## Installation
 
-[Version 1.1.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.1.0)
+[Version 1.2.0](https://github.com/jvcleave/MessEarthAssetKit/tree/1.2.0)
 requires Swift tools 6.2 or later and macOS 15.6 or later. The library uses
-Foundation and CryptoKit and has no external package dependencies.
+Foundation, CryptoKit and Compression and has no external package dependencies.
 
 In Xcode, add `https://github.com/jvcleave/MessEarthAssetKit.git` as a
-package dependency, select version `1.1.0` and link the `MessEarthAssetKit`
+package dependency, select version `1.2.0` and link the `MessEarthAssetKit`
 product to your target.
 
 For SwiftPM, add the following entry to the package's `dependencies` array.
 
 ```swift
-.package(url: "https://github.com/jvcleave/MessEarthAssetKit.git", exact: "1.1.0")
+.package(url: "https://github.com/jvcleave/MessEarthAssetKit.git", exact: "1.2.0")
 ```
 
 Add the product to the consuming target's `dependencies` array.
@@ -132,6 +134,70 @@ to produce the manifest. The host writes the files in the
 Pass `expandedCity: true` to write a v4 city. Use `coversEntireSource: false`
 for an independent part of a larger capture. The default writer still
 emits v3 for a complete city. Readers from release 1.0.0 reject v4.
+
+## Experimental Compact packages
+
+[Compact v1](docs/FORMAT.md#mess-earth-compact-v1) stores independently
+readable pages in a separate `.messearthcompact` package. The standard
+writer and reader continue to use the existing formats.
+
+To write a new package, provide the original v3 or v4 manifest and supply
+one EAR1 page at a time. If a preview exists, pass the pair and copy the
+same thumbnail into the destination as `thumbnail.png`. The writer embeds
+the metadata. Create new packs and append only at the requested offsets.
+Write the returned bytes as `compact.bin` after the last pack succeeds.
+
+```swift
+import Foundation
+import MessEarthAssetKit
+
+func writeCompact(
+    city: Data, metadata: Data?, thumbnail: Data?,
+    page: (Int, EarthCompactCatalog.Level) throws -> Data,
+    append: (String, Int, Data) throws -> Void
+) throws -> Data {
+    try EarthCompactWriter.encode(
+        cityManifest: city, previewMetadata: metadata, thumbnail: thumbnail,
+        read: page, write: append
+    )
+}
+```
+
+The caller owns temporary files, cancellation cleanup and publication.
+Keep the output private until it has been reopened and verified. Use the
+selected directory's actual extension and any trusted publication record.
+Limit the manifest read to `EarthCompactCatalog.maximumManifestBytes`
+and the optional thumbnail to `EarthAssetPreview.maximumThumbnailBytes`.
+
+```swift
+func readCompactNative(
+    manifest: Data, directory: URL, record: EarthCompactCatalog.Record?,
+    thumbnail: Data?, id: Int,
+    read: (EarthCompactCatalog.Pack, Range<Int>) throws -> (bytes: Data, actualLength: Int)
+) throws -> EarthAssetPage {
+    let catalog = try EarthCompactCatalog(
+        manifestData: manifest, pathExtension: directory.pathExtension,
+        record: record, thumbnail: thumbnail
+    )
+    let slice = try catalog.slice(id, level: .native)
+    let input = try read(catalog.packs[slice.pack], slice.range)
+    return try catalog.decode(
+        input.bytes, packByteCount: input.actualLength, regionID: id, level: .native
+    )
+}
+```
+
+For repeated reads, retain the catalog. Use its `packs` for physical I/O.
+The embedded `city` describes the original logical pages. Before reading
+a range, check the open regular file's length against `pack.byteCount`.
+Return the observed length with the bytes. Reject unsafe paths and symlinks.
+Only the requested range is needed, even for a first read of Native.
+
+Handle `EarthCompactError` for a mismatched package record or extension,
+unknown codec, invalid physical pack size, malformed stream, inconsistent
+mesh order or invalid preview. Existing `EarthAssetError` cases report
+unsupported formats, invalid index or page data, integrity failures and
+capacity limits. Cancellation and caller I/O errors propagate.
 
 ## Build and verify
 

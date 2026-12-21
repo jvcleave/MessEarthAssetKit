@@ -47,3 +47,19 @@ set
 directory after comparison against the prepared source. Compare the results
 before replacing a reference, since input metadata serialization can affect
 the fingerprints.
+
+## Compact test variants
+
+[EarthCompactTests](../EarthCompactTests.swift) creates all inputs in memory
+from the MIT-licensed Adjacent pages above or synthetic data authored for
+this repository under the same license. Run `swift test --arch arm64
+--scratch-path "$scratch" --filter compact` from the checkout root using
+the [build instructions](../../../README.md#build-and-verify).
+
+The two-region city reuses the original overview and detail. Distant and
+Medium change the first red texel to 12 and 34 so a swap is detectable.
+The independently assembled verbatim layout has 10,352 payload bytes and
+mesh IDs 0 then 1. Region 2 Native starts at byte 9,004. Other variants
+generate deterministic xorshift noise, an expanded textured triangle,
+stand-in lengths for pack limits and damaged structures with recomputed
+hashes. No additional files, imagery, network access or licenses are needed.
