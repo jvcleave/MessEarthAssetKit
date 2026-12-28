@@ -136,7 +136,8 @@ for an independent part of a larger capture. The default writer still
 emits v3 for a complete city. Readers from release 1.0.0 reject v4.
 
 The development version also supports a bounded [path resource](docs/FORMAT.md#optional-path-resource)
-on complete standard cities. The new manifest and read APIs are unreleased.
+on complete standard cities. The unreleased `EarthExportPathCollection` codec
+validates the same V1 geometry for city files and `EarthUSDZPathLayer`.
 Cities without paths keep the same format.
 
 ## Experimental Compact packages

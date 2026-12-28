@@ -368,9 +368,9 @@ public struct EarthAssetCatalog: Sendable
     }
 
     public static let pathName = "paths.json"
-    public static let maximumPathBytes = 8 * 1024 * 1024
+    public static let maximumPathBytes = EarthExportPathCollection.maximumBytes
 
-    /// Attach a caller-validated collection to a complete standard city.
+    /// Validate and attach a collection to a complete standard city.
     /// Regenerate preview metadata against the returned manifest before publication.
     public func manifestAddingPaths(_ bytes: Data) throws -> Data
     {
@@ -386,29 +386,22 @@ public struct EarthAssetCatalog: Sendable
         return result
     }
 
-    /// Checks the package binding and V1 frame. The consumer decodes and
-    /// validates the route geometry before using or forwarding the resource.
+    /// Preserve the exact verified bytes for a byte-for-byte package copy.
     public func readPaths(_ load: (String, Int) throws -> Data) throws -> Data?
+    {
+        try readPathResource(load)?.bytes
+    }
+
+    public func readPathResource(_ load: (String, Int) throws -> Data) throws -> (bytes: Data, collection: EarthExportPathCollection)?
     {
         guard let file = manifest.paths else { return nil }
         try Task.checkCancellation()
         let bytes = try load(file.name, file.byteCount)
         guard bytes.count == file.byteCount, Self.digest(bytes) == file.sha256 else { throw EarthAssetError.integrityMismatch }
-        struct Header: Decodable
-        {
-            struct Origin: Decodable { let latitude, longitude, ellipsoidHeight: Double }
-            let formatVersion: Int
-            let assetReference: String
-            let geographicOrigin: Origin
-        }
-        guard !bytes.contains(0), String(validating: bytes, as: UTF8.self) != nil,
-              let header = try? JSONDecoder().decode(Header.self, from: bytes),
-              header.formatVersion == 1, header.assetReference == manifest.sourceSHA256,
-              header.geographicOrigin.latitude == manifest.origin.x,
-              header.geographicOrigin.longitude == manifest.origin.y,
-              header.geographicOrigin.ellipsoidHeight == manifest.origin.z
-        else { throw EarthAssetError.invalidIndex }
-        return bytes
+        let origin = EarthExportPathCollection.Origin(latitude: manifest.origin.x, longitude: manifest.origin.y, ellipsoidHeight: manifest.origin.z)
+        do { return try (bytes, EarthExportPathCollection.read(bytes, assetReference: manifest.sourceSHA256, origin: origin)) }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw EarthAssetError.invalidIndex }
     }
 
     public func region(_ id: Int) throws -> Region

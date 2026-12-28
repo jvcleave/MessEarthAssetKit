@@ -61,10 +61,24 @@ at most 100,000 positions.
 
 Use `catalog.manifestAddingPaths(bytes)` on an unpublished city. The result
 is the updated manifest. On reopen, `catalog.readPaths` requests the exact
-name and byte limit only when declared. AssetKit checks descriptor integrity,
-version, source and origin. The consumer validates the transform and route
-contents before using or sharing the resource. Older readers can overlook
-this optional descriptor when copying a city.
+name and byte limit only when declared. Use `catalog.readPathResource` to receive
+both the exact bytes and the validated `EarthExportPathCollection`. Both
+APIs check descriptor integrity, version, source, origin, identity transform
+and every route. Names are unique after lowercasing and contain at most
+512 UTF-8 bytes. Reject control characters, unknown fields, non-UTF-8 JSON
+and invalid routes. The city has no request rectangle. Check geographic
+coverage at export. Preserve the original bytes and manifest when copying.
+
+### Original mesh USDZ
+
+`EarthUSDZPathLayer.read(metadata:layer:)` checks the optional descriptor
+in decoded root export metadata (up to 1 MiB) and requires an exact match
+between the declaration and the supplied member. The caller must establish
+unique archive membership and apply `EarthUSDZPathLayer.maximumBytes` before
+extraction. Size and digest cover all of `paths.usda`, an inert UTF-8 layer
+containing the collection in canonical Base64 in `messEarthPaths`. The
+reader checks the original mesh profile, source, origin and rotated request
+rectangle. The caller owns archive, mesh and stage validation.
 
 ## Overview and detail
 

@@ -483,6 +483,10 @@ private func openCompact(_ manifest: Data, thumbnail: Data? = nil) throws -> Com
         return paths
     }
     #expect(bytes == paths)
+    let routes = try updated.readPathResource { _, _ in paths }
+    #expect(routes?.collection.paths.first?.positions == [[0, 12, -1], [2, 12, -3]])
+    let collapsed = Data(json.replacingOccurrences(of: "[2,12,-3]", with: "[0,12,-1]").utf8)
+    #expect(throws: EarthAssetError.invalidIndex) { try city.manifestAddingPaths(collapsed) }
     #expect(throws: EarthAssetError.integrityMismatch) { try updated.readPaths { _, _ in paths.dropLast() } }
     #expect(throws: EarthAssetError.integrityMismatch) { try updated.readPaths { _, _ in Data(count: paths.count) } }
     #expect(throws: EarthAssetError.invalidIndex) { try updated.manifestAddingPaths(paths) }
