@@ -458,3 +458,65 @@ private func openCompact(_ manifest: Data, thumbnail: Data? = nil) throws -> Com
     let page = try catalog.decode(result.pack[slice.range], packByteCount: result.pack.count, regionID: 2, level: .native)
     #expect(page.bytes == sample.pages[7])
 }
+
+@Test func pathResourcesRequireACompleteStandardCityAndBoundedVerifiedReads() throws
+{
+    let source = try Sample()
+    let city = try EarthAssetCatalog(manifestData: source.manifest)
+    #expect(try city.readPaths { _, _ in Issue.record("No resource declared"); return Data() } == nil)
+    let json = """
+    {"formatVersion":1,"assetReference":"9875d50139fbd04999600ec3fcacac8fac310d0343f9325531770ae0c6862e18",
+    "geographicOrigin":{"latitude":1.25,"longitude":-2.5,"ellipsoidHeight":175},
+    "pathToAsset":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+    "paths":[{"id":"ACC106D8-CCEC-4873-9A98-324A0A101010","name":"West","positions":[[0,12,-1],[2,12,-3]]}]}
+    """
+    let paths = Data(json.utf8)
+    let encoded = try city.manifestAddingPaths(paths)
+    let updated = try EarthAssetCatalog(manifestData: encoded)
+    let file = try #require(updated.manifest.paths)
+    #expect(file.name == "paths.json" && file.byteCount == paths.count)
+    #expect(file.sha256 == hash(paths).map { String(format: "%02x", $0) }.joined())
+    #expect(updated.sha256 != city.sha256)
+    let bytes = try updated.readPaths
+    { name, limit in
+        #expect(name == "paths.json" && limit == paths.count)
+        return paths
+    }
+    #expect(bytes == paths)
+    #expect(throws: EarthAssetError.integrityMismatch) { try updated.readPaths { _, _ in paths.dropLast() } }
+    #expect(throws: EarthAssetError.integrityMismatch) { try updated.readPaths { _, _ in Data(count: paths.count) } }
+    #expect(throws: EarthAssetError.invalidIndex) { try updated.manifestAddingPaths(paths) }
+    let utf16 = try #require(json.data(using: .utf16LittleEndian))
+    #expect(throws: EarthAssetError.invalidIndex) { try city.manifestAddingPaths(utf16) }
+    #expect(throws: EarthAssetError.invalidIndex) { try city.manifestAddingPaths(Data(json.replacingOccurrences(of: "175", with: "178").utf8)) }
+    #expect(throws: EarthAssetError.capacityExceeded) { try city.manifestAddingPaths(Data(count: EarthAssetCatalog.maximumPathBytes + 1)) }
+    var base = try ReferencePackage()
+    let ordinary = try EarthAssetCatalog(manifestData: base.manifest())
+    let part = try EarthAssetCatalog(manifestData: Sample(partial: true).manifest)
+    for unsupported in [ordinary, part]
+    {
+        #expect(throws: EarthAssetError.unsupportedFormat) { try unsupported.manifestAddingPaths(paths) }
+    }
+    #expect(throws: EarthAssetError.unsupportedFormat)
+    {
+        try EarthCompactWriter.encode(
+            cityManifest: encoded,
+            read: { _, _ in Issue.record("Unexpected read"); return Data() },
+            write: { _, _, _ in Issue.record("Unexpected write") }
+        )
+    }
+    var root = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    root["version"] = 4
+    let expanded = try EarthAssetCatalog(manifestData: JSONSerialization.data(withJSONObject: root))
+    #expect(try expanded.readPaths { _, _ in paths } == paths)
+    let valid = try #require(root["paths"] as? [String: Any])
+    for (key, value) in ["name": "../paths.json", "sha256": "abc", "byteCount": 0, "unknown": 1] as [String: Any]
+    {
+        var descriptor = valid
+        descriptor[key] = value
+        root["paths"] = descriptor
+        #expect(throws: EarthAssetError.invalidIndex) { try EarthAssetCatalog(manifestData: JSONSerialization.data(withJSONObject: root)) }
+    }
+    root["paths"] = NSNull()
+    #expect(throws: EarthAssetError.invalidIndex) { try EarthAssetCatalog(manifestData: JSONSerialization.data(withJSONObject: root)) }
+}

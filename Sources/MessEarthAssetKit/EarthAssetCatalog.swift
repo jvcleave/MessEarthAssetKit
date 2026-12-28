@@ -206,6 +206,7 @@ public struct EarthAssetCatalog: Sendable
         public let regions: [Region]
         public let optimizedOverview: OptimizedOverview?
         public let neighborhood: Neighborhood?
+        public fileprivate(set) var paths: File?
     }
 
     public let manifest: Manifest
@@ -309,6 +310,12 @@ public struct EarthAssetCatalog: Sendable
         var archives: [Pack] = []
         var slices: [Int: [Slice]] = [:]
         let city = manifest.version == 3 || expanded
+        if let paths = manifest.paths
+        {
+            guard city, manifest.coversEntireSource else { throw EarthAssetError.unsupportedFormat }
+            try paths.validate(name: Self.pathName)
+            guard paths.byteCount <= Self.maximumPathBytes else { throw EarthAssetError.capacityExceeded }
+        }
         let pageLimit = expanded ? Self.maximumPackBytes : Self.maximumCityPageBytes
         var bytes = 0
         var minimum = first.bounds.minimum
@@ -360,6 +367,50 @@ public struct EarthAssetCatalog: Sendable
         overviewByteCount = bytes
     }
 
+    public static let pathName = "paths.json"
+    public static let maximumPathBytes = 8 * 1024 * 1024
+
+    /// Attach a caller-validated collection to a complete standard city.
+    /// Regenerate preview metadata against the returned manifest before publication.
+    public func manifestAddingPaths(_ bytes: Data) throws -> Data
+    {
+        try Task.checkCancellation()
+        guard manifest.paths == nil else { throw EarthAssetError.invalidIndex }
+        guard bytes.count <= Self.maximumPathBytes else { throw EarthAssetError.capacityExceeded }
+        var updated = manifest
+        updated.paths = File(name: Self.pathName, bytes: bytes)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let result = try encoder.encode(updated)
+        _ = try Self(manifestData: result).readPaths { _, _ in bytes }
+        return result
+    }
+
+    /// Checks the package binding and V1 frame. The consumer decodes and
+    /// validates the route geometry before using or forwarding the resource.
+    public func readPaths(_ load: (String, Int) throws -> Data) throws -> Data?
+    {
+        guard let file = manifest.paths else { return nil }
+        try Task.checkCancellation()
+        let bytes = try load(file.name, file.byteCount)
+        guard bytes.count == file.byteCount, Self.digest(bytes) == file.sha256 else { throw EarthAssetError.integrityMismatch }
+        struct Header: Decodable
+        {
+            struct Origin: Decodable { let latitude, longitude, ellipsoidHeight: Double }
+            let formatVersion: Int
+            let assetReference: String
+            let geographicOrigin: Origin
+        }
+        guard !bytes.contains(0), String(validating: bytes, as: UTF8.self) != nil,
+              let header = try? JSONDecoder().decode(Header.self, from: bytes),
+              header.formatVersion == 1, header.assetReference == manifest.sourceSHA256,
+              header.geographicOrigin.latitude == manifest.origin.x,
+              header.geographicOrigin.longitude == manifest.origin.y,
+              header.geographicOrigin.ellipsoidHeight == manifest.origin.z
+        else { throw EarthAssetError.invalidIndex }
+        return bytes
+    }
+
     public func region(_ id: Int) throws -> Region
     {
         guard let index = indices[id] else { throw EarthAssetError.invalidIndex }
@@ -406,4 +457,25 @@ public struct EarthAssetCatalog: Sendable
 
     private static func isDigest(_ value: String) -> Bool
     { value.utf8.count == 64 && value.utf8.allSatisfy { (48 ... 57).contains($0) || (97 ... 102).contains($0) } }
+}
+
+// Only the path file is optional. Require a complete, closed descriptor
+// whenever the key is present, including when it is explicitly null.
+private extension KeyedDecodingContainer
+{
+    func decodeIfPresent(_ type: EarthAssetCatalog.File.Type, forKey key: Key) throws -> EarthAssetCatalog.File?
+    {
+        guard contains(key) else { return nil }
+        let fields = try nestedContainer(keyedBy: AssetFileField.self, forKey: key)
+        guard Set(fields.allKeys.map(\.stringValue)) == ["name", "byteCount", "sha256"] else { throw EarthAssetError.invalidIndex }
+        return try decode(type, forKey: key)
+    }
+}
+
+private struct AssetFileField: CodingKey
+{
+    let stringValue: String
+    var intValue: Int? { nil }
+    init(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { return nil }
 }

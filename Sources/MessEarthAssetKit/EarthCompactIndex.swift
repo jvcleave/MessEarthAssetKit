@@ -85,7 +85,7 @@ enum EarthCompactIndex
               count > 0, expectedCount == nil || count == expectedCount else { throw EarthAssetError.invalidIndex }
         guard count <= EarthCompactCatalog.maximumRegions else { throw EarthAssetError.capacityExceeded }
         let catalog = try EarthAssetCatalog(manifestData: bytes)
-        guard [3, 4].contains(catalog.manifest.version) else { throw EarthAssetError.unsupportedFormat }
+        guard [3, 4].contains(catalog.manifest.version), catalog.manifest.paths == nil else { throw EarthAssetError.unsupportedFormat }
         return catalog
     }
 

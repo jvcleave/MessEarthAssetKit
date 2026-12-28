@@ -41,6 +41,31 @@ of the selected bytes, then validate page structure and bounds. Never derive
 a file path from an unchecked descriptor. The Swift schema is defined by
 [EarthAssetCatalog.Manifest](../Sources/MessEarthAssetKit/EarthAssetCatalog.swift).
 
+## Optional path resource
+
+A complete standard v3 or v4 city may include a `paths` descriptor in the
+manifest. Omit the key when absent. The only fields are `name` (exactly
+`paths.json`), `byteCount` (1 through 8 MiB) and `sha256` (the lowercase
+SHA-256 of the exact file bytes). Partial cities, v1, v2 and Compact v1
+cannot declare this resource. Keep the file beside the manifest. Copy it
+with the asset and bind any preview to the final manifest digest.
+
+The host supplies validated UTF-8 geometry JSON. Its `formatVersion` is 1,
+`assetReference` matches `sourceSHA256`, and the `geographicOrigin` object
+gives the three manifest origin values as `latitude`, `longitude` and
+`ellipsoidHeight`. The collection also contains `pathToAsset` (16 column-major
+identity values) and a nonempty `paths` array. Each route has a unique UUID
+`id`, a unique trimmed `name` and positive-length `positions` in the asset
+frame. Each position is a finite XYZ triple in meters. The collection has
+at most 100,000 positions.
+
+Use `catalog.manifestAddingPaths(bytes)` on an unpublished city. The result
+is the updated manifest. On reopen, `catalog.readPaths` requests the exact
+name and byte limit only when declared. AssetKit checks descriptor integrity,
+version, source and origin. The consumer validates the transform and route
+contents before using or sharing the resource. Older readers can overlook
+this optional descriptor when copying a city.
+
 ## Overview and detail
 
 For v1 and v2, use `overview-<id>.bin` and `detail-<id>.bin` with decimal IDs.
